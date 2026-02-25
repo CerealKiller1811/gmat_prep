@@ -151,7 +151,7 @@ async function api(a,p={}){
 async function apiPost(a,body={}){
   if(!C.APPS_SCRIPT_URL) return {success:true};
   body.action=a;
-  try{const r=await fetch(C.APPS_SCRIPT_URL,{method:'POST',body:JSON.stringify(body)});const d=await r.json();if(d.error)throw new Error(d.error);return d}
+  try{const r=await fetch(C.APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body),redirect:'follow'});const d=await r.json();if(d.error)throw new Error(d.error);return d}
   catch(e){toast('❌ '+e.message);throw e}
 }
 
@@ -278,7 +278,7 @@ async function saveAllReceipts(){
   S.uploadBusy=true;renderUploadTable();
   const items=matched.map(r=>({CANumber:r.ca,Month:String(r.month),Year:String(r.year),Amount:r.amount,Status:'Paid',PaymentDate:r.billDate.split('-').reverse().join('-'),PaymentMode:'Internet',Reference:r.orderId||r.pgRef||'',fileData:r.b64}));
   try{
-    const res=await apiPost('bulkSaveReceipts',{items});
+    const res=await apiPost('bulkSaveReceipts',{items:JSON.stringify(items)});
     toast(`✅ Done! ${res.updated||0} updated, ${res.added||0} added`);
     // Update local payment data from results
     if(res.results){res.results.forEach(r=>{
