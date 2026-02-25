@@ -130,7 +130,7 @@ tbody tr:last-child td{border-bottom:none}tbody tr:hover{background:var(--surfac
 pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
 const C={
-  APPS_SCRIPT_URL: localStorage.getItem('ks_script_url')||'https://script.google.com/macros/s/AKfycbx8dl6Yc_JQvtfHaZ6svwLAQtdPp9BGoXCmSrnHOcFPRZYzD9FQq0uRv3HcMcaJOQ-bMA/exec',
+  APPS_SCRIPT_URL: localStorage.getItem('ks_script_url')||'https://script.google.com/macros/s/AKfycbznomo2AMhMoBpYL6gXofzKJAKyOtNe8gDX8DIGupuLrfZozy4HgnlNxVdKZY2edaAyYQ/exec',
   RP:'https://solutions.razorpay.com/zatanna/ged',
   EMAIL:'accounts@kiwistays.in',
   PHONE:'9999999999',
@@ -138,7 +138,7 @@ const C={
   MF:['January','February','March','April','May','June','July','August','September','October','November','December']
 };
 
-let S={view:'houses',houses:[],payments:[],search:'',sf:'',yr:new Date().getFullYear(),mo:new Date().getMonth()+1,loading:false,ph:null,caCp:false,emCp:false,phCp:false,receipts:[],uploadBusy:false};
+let S={view:'houses',houses:[],payments:[],receiptData:[],search:'',sf:'',yr:new Date().getFullYear(),mo:new Date().getMonth()+1,loading:false,ph:null,caCp:false,emCp:false,phCp:false,receipts:[],uploadBusy:false};
 
 async function api(a,p={}){
   if(!C.APPS_SCRIPT_URL) return {success:true,data:[]};
@@ -159,9 +159,11 @@ async function apiPost(a,body={}){
   }catch(e){toast('❌ '+e.message);throw e}
 }
 
-async function load(){S.loading=true;render();try{const[h,p]=await Promise.all([api('getHouses'),api('getPayments')]);S.houses=h.data||[];S.payments=p.data||[]}catch(e){}S.loading=false;render()}
+async function load(){S.loading=true;render();try{const[h,p,r]=await Promise.all([api('getHouses'),api('getPayments'),api('getReceipts')]);S.houses=h.data||[];S.payments=p.data||[];S.receiptData=r.data||[]}catch(e){}S.loading=false;render()}
 
 function gpf(ca,m,y){return S.payments.find(p=>String(p.CANumber).replace(/^0+/,'')==String(ca).replace(/^0+/,'')&&p.Month==m&&p.Year==y)}
+function getNextDue(ca){const nca=normCA(ca);const recs=S.receiptData.filter(r=>normCA(r.CANumber)===nca);if(!recs.length)return null;let latest=recs[0];recs.forEach(r=>{if(r.NextDueDate>latest.NextDueDate)latest=r});return latest.NextDueDate||null}
+function isDuePast(dStr){if(!dStr)return false;const p=dStr.split('-');if(p.length!==3)return false;const d=new Date(parseInt(p[2]),parseInt(p[1])-1,parseInt(p[0]));return d<new Date()}
 function filt(){let l=S.houses;if(S.sf)l=l.filter(h=>h.Society===S.sf);const q=(S.search||'').toLowerCase();if(q)l=l.filter(h=>[h.Society,h.HouseNo,h.HouseName,h.OwnerName,h.CANumber].some(f=>(f||'').toString().toLowerCase().includes(q)));return l}
 function socs(){return[...new Set(S.houses.map(h=>h.Society).filter(Boolean))].sort()}
 function $v(id){return(document.getElementById(id)?.value||'').trim()}
@@ -212,6 +214,7 @@ async function markPaid(){
 }
 
 // ---- Receipt PDF parsing ----
+function extractField(text,pattern){return(text.match(pattern)||[])[1]||''}
 async function parsePDF(file){
   return new Promise(async(res)=>{
     try{
@@ -221,19 +224,30 @@ async function parsePDF(file){
       const pdf=await pdfjsLib.getDocument({data:bufCopy}).promise;
       let text='';
       for(let i=1;i<=pdf.numPages;i++){const pg=await pdf.getPage(i);const tc=await pg.getTextContent();text+=tc.items.map(x=>x.str).join(' ')+'\n'}
-      const ca=(text.match(/Contract\s*Account\s*No\s*[:\s]*(\d+)/i)||[])[1]||'';
-      const amt=(text.match(/Amount\s*[:\s]*([\d,.]+)/i)||[])[1]||'';
-      const billDate=(text.match(/Bill\s*Date\s*[:\s]*(\d{2}-\d{2}-\d{4})/i)||[])[1]||'';
-      const orderId=(text.match(/Order\s*Id\s*[:\s]*(order_\S+)/i)||[])[1]||'';
-      const pgRef=(text.match(/Pg\s*Ref\s*Id\s*[:\s]*(\S+)/i)||[])[1]||'';
-      const status=(text.match(/Status\s*[:\s]*(SUCCESS|FAILED|PENDING)/i)||[])[1]||'';
-      const name=(text.match(/Name\s*[:\s]*(.+?)(?=Bill\s*Category)/i)||[])[1]||'';
+      const ca=extractField(text,/Contract\s*Account\s*No\s*[:\s]*(\d+)/i);
+      const billNo=extractField(text,/Bill\s*No\s*[:\s]*(\d+)/i);
+      const billDate=extractField(text,/Bill\s*Date\s*[:\s]*(\d{2}-\d{2}-\d{4})/i);
+      const dueDate=extractField(text,/Due\s*Date\s*[:\s]*(\d{2}-\d{2}-\d{4})/i);
+      const elecDuty=extractField(text,/Electricity\s*Duty\s*[:\s]*([\d,.]+)/i);
+      const pubLight=extractField(text,/Public\s*Lighting\s*Duty\s*[:\s]*([\d,.]+)/i);
+      const saleOfPower=extractField(text,/Sale\s*Of\s*Power\s*[:\s]*([\d,.]+)/i);
+      const subDiv=extractField(text,/Sub\s*Div\s*[:\s]*(\d+)/i);
+      const div=extractField(text,/Div\s*[:\s]*([\w\s]+?)(?=Notif)/i);
+      const notifNum=extractField(text,/Notif[ic]*ation\s*Number\s*[:\s]*([\d,.]+)/i);
+      const amt=extractField(text,/Amount\s*[:\s]*([\d,.]+)/i);
+      const name=extractField(text,/Name\s*[:\s]*(.+?)(?=Bill\s*Category)/i);
+      const orderId=extractField(text,/Order\s*Id\s*[:\s]*(order_\S+)/i);
+      const pgRef=extractField(text,/Pg\s*Ref\s*Id\s*[:\s]*(\S+)/i);
+      const status=extractField(text,/Status\s*[:\s]*(SUCCESS|FAILED|PENDING)/i);
+      const payChannel=extractField(text,/Payment\s*Channel\s*[:\s]*(\w+)/i);
       let month='',year='';
       if(billDate){const p=billDate.split('-');month=parseInt(p[1]);year=parseInt(p[2])}
-      const b64=btoa(uint8.reduce((d,b)=>d+String.fromCharCode(b),''));
+      // Calc next due: due date + 1 month
+      let nextDue='';
+      if(dueDate){const p=dueDate.split('-');let dd=parseInt(p[0]),mm=parseInt(p[1]),yy=parseInt(p[2]);mm++;if(mm>12){mm=1;yy++}nextDue=String(dd).padStart(2,'0')+'-'+String(mm).padStart(2,'0')+'-'+yy}
       const nca=normCA(ca);
       const house=S.houses.find(h=>normCA(h.CANumber)===nca);
-      res({ca:nca,amount:amt.replace(/,/g,''),billDate,month,year,orderId,pgRef,status:status.toUpperCase(),name:name.trim(),fileName:file.name,b64,matched:!!house,house:house||null});
+      res({ca:nca,billNo,billDate,dueDate,nextDue,elecDuty,pubLight,saleOfPower,subDiv,div:div.trim(),notifNum,amount:amt.replace(/,/g,''),name:name.trim(),orderId,pgRef,status:status.toUpperCase(),payChannel,month,year,fileName:file.name,matched:!!house,house:house||null});
     }catch(e){res({error:e.message,fileName:file.name,matched:false})}
   });
 }
@@ -264,12 +278,12 @@ function renderUploadTable(){
       <div class="stat-card" style="flex:1;min-width:100px"><div class="stat-label">Matched</div><div class="stat-value green">${matched.length}</div></div>
       <div class="stat-card" style="flex:1;min-width:100px"><div class="stat-label">Unmatched</div><div class="stat-value red">${unmatched.length}</div></div>
     </div>
-    ${S.receipts.length?`<table class="receipt-table"><thead><tr><th>Property</th><th>CA</th><th>Amount</th><th>Date</th><th>Order ID</th><th>Status</th></tr></thead><tbody>
+    ${S.receipts.length?`<table class="receipt-table"><thead><tr><th>Property</th><th>CA</th><th>Amount</th><th>Bill Date</th><th>Next Due</th><th>Order ID</th><th>Status</th></tr></thead><tbody>
       ${S.receipts.map(r=>{
-        if(r.error)return`<tr class="nomatch"><td colspan="6">❌ ${r.fileName}: ${r.error}</td></tr>`;
+        if(r.error)return`<tr class="nomatch"><td colspan="7">❌ ${r.fileName}: ${r.error}</td></tr>`;
         return`<tr class="${r.matched?'match':'nomatch'}"><td>${r.house?`<b>${r.house.HouseNo}</b><br><span style="font-size:10px;color:var(--text-dim)">${r.house.HouseName||''}</span>`:`<span style="color:var(--red)">Unknown</span>`}</td>
-          <td class="ca-cell">${r.ca}</td><td style="font-family:var(--mono)">₹${parseFloat(r.amount||0).toLocaleString('en-IN')}</td><td>${r.billDate}</td><td style="font-family:var(--mono);font-size:10px">${r.orderId||r.pgRef||''}</td>
-          <td><span class="badge ${r.status==='SUCCESS'?'badge-paid':'badge-pending'}">${r.status||'?'}</span></td></tr>`}).join('')}
+          <td class="ca-cell">${r.ca}</td><td style="font-family:var(--mono)">₹${parseFloat(r.amount||0).toLocaleString('en-IN')}</td><td>${r.billDate}</td><td style="font-weight:600;color:var(--accent-dim)">${r.nextDue||'—'}</td><td style="font-family:var(--mono);font-size:10px">${r.orderId||r.pgRef||''}</td>
+          <td><span class="badge ${r.status==='SUCCESS'?'badge-paid':'badge-pending'}">${r.status||'?'}</span>${r.saved?'<span style="color:var(--green);margin-left:4px">✓</span>':''}</td></tr>`}).join('')}
     </tbody></table>
     ${matched.length?`<div class="prog-bar"><div class="prog-fill" id="save-progress" style="width:0%"></div></div>
     <div id="save-counter" style="text-align:center;font-size:12px;color:var(--text-dim);margin-bottom:8px"></div>
@@ -279,17 +293,20 @@ function renderUploadTable(){
 }
 
 async function saveAllReceipts(){
-  const matched=S.receipts.filter(r=>r.matched&&r.status==='SUCCESS');
-  if(!matched.length){toast('❌ No matched receipts');return}
+  const matched=S.receipts.filter(r=>r.matched&&r.status==='SUCCESS'&&!r.saved);
+  if(!matched.length){toast('❌ No new receipts to save');return}
   S.uploadBusy=true;renderUploadTable();
   let saved=0,failed=0;
   for(let i=0;i<matched.length;i++){
     const r=matched[i];
     try{
+      // 1. Save/update payment in Payments sheet
       const ex=gpf(r.ca,r.month,r.year);
       const d={CANumber:String(r.ca),Month:String(r.month),Year:String(r.year),Amount:r.amount,Status:'Paid',PaymentDate:r.billDate.split('-').reverse().join('-'),PaymentMode:'Internet',Reference:r.orderId||r.pgRef||'',ReceiptURL:''};
-      if(ex){d._row=String(ex._row);await api('updatePayment',d);Object.assign(ex,d)}
+      if(ex&&ex._row){d._row=String(ex._row);await api('updatePayment',d);Object.assign(ex,d)}
       else{await api('addPayment',d);d._row=0;S.payments.push(d)}
+      // 2. Save full receipt data to Receipts sheet
+      await api('addReceiptData',{CANumber:String(r.ca),BillNo:r.billNo,BillDate:r.billDate,DueDate:r.dueDate,ElectricityDuty:r.elecDuty,PublicLightingDuty:r.pubLight,SaleOfPower:r.saleOfPower,SubDiv:r.subDiv,Div:r.div,NotificationNumber:r.notifNum,Amount:r.amount,Name:r.name,OrderId:r.orderId,PgRefId:r.pgRef,Status:r.status,PaymentChannel:r.payChannel});
       saved++;r.saved=true;
     }catch(e){failed++;r.saveError=e.message}
     const prog=document.getElementById('save-progress');
@@ -370,13 +387,14 @@ function rH(hs,pd,pn,cl,rcpt,cm,sc){
       <select class="filter-select" onchange="S.mo=parseInt(this.value);render()">${C.M.map((m,i)=>`<option value="${i+1}"${i+1===S.mo?' selected':''}>${m} ${S.yr}</option>`).join('')}</select>
     </div>
     ${hs.length===0?`<div class="empty-state"><div class="icon">🏠</div><p>${S.search||S.sf?'No match':'No properties yet.'}</p></div>`:`
-    <div class="table-wrap"><table><thead><tr><th>Property</th><th>Owner</th><th>CA Number</th><th>Status</th><th>Amount</th><th>Actions</th></tr></thead><tbody>
-      ${hs.map(h=>{const p=gpf(h.CANumber,S.mo,S.yr);const ip=p&&p.Status==='Paid';const hasR=p&&p.ReceiptURL;return`<tr>
+    <div class="table-wrap"><table><thead><tr><th>Property</th><th>Owner</th><th>CA Number</th><th>Status</th><th>Amount</th><th>Next Due</th><th>Actions</th></tr></thead><tbody>
+      ${hs.map(h=>{const p=gpf(h.CANumber,S.mo,S.yr);const ip=p&&p.Status==='Paid';const hasR=p&&p.ReceiptURL;const nd=getNextDue(h.CANumber);const overdue=isDuePast(nd)&&!ip;return`<tr>
         <td><div style="font-weight:600">${h.HouseNo}</div><div style="font-size:11px;color:var(--text-dim)">${h.HouseName||''} · ${h.Society||''}</div></td>
         <td>${h.OwnerName}</td>
         <td><span class="ca-number" onclick="qc('${h.CANumber}','ca')">${h.CANumber} 📋</span></td>
         <td><span class="badge ${ip?'badge-paid':p?'badge-pending':'badge-na'}">${ip?'Paid':p?'Pending':'—'}</span>${hasR?' <span title="Receipt uploaded" style="color:var(--green)">🧾</span>':''}</td>
         <td style="font-family:var(--mono);font-size:12px">${p&&p.Amount?'₹'+parseFloat(p.Amount).toLocaleString('en-IN'):'—'}</td>
+        <td style="font-size:12px;${overdue?'color:var(--red);font-weight:600':nd?'color:var(--green)':'color:var(--text-muted)'}">${nd||'—'}</td>
         <td><div style="display:flex;gap:4px">
           <button class="btn btn-sm btn-primary" onclick='openPP(${JSON.stringify(h)})'>⚡ Pay</button>
           <button class="btn btn-sm btn-green" onclick='showPM(${JSON.stringify(h)},${S.mo},${S.yr})'>📝</button>
