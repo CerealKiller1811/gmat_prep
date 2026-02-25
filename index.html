@@ -130,7 +130,7 @@ tbody tr:last-child td{border-bottom:none}tbody tr:hover{background:var(--surfac
 pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
 const C={
-  APPS_SCRIPT_URL: localStorage.getItem('ks_script_url')||'https://script.google.com/macros/s/AKfycbznomo2AMhMoBpYL6gXofzKJAKyOtNe8gDX8DIGupuLrfZozy4HgnlNxVdKZY2edaAyYQ/exec',
+  APPS_SCRIPT_URL: localStorage.getItem('ks_script_url')||'https://script.google.com/macros/s/AKfycbxE4axAsRNhNeXd1kZfcV32Kz19XFag66vmg7nag6dc-PlEBX9BctO0iiL7bQFxKRI8fA/exec',
   RP:'https://solutions.razorpay.com/zatanna/ged',
   EMAIL:'accounts@kiwistays.in',
   PHONE:'9999999999',
@@ -166,7 +166,7 @@ function getNextDue(ca){const nca=normCA(ca);const recs=S.receiptData.filter(r=>
 function fmtDue(v){if(!v)return'—';const ms=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];let dd,mm,yy;if(typeof v==='string'&&v.includes('T')){const d=new Date(v);dd=d.getDate();mm=d.getMonth();yy=d.getFullYear()}else if(typeof v==='string'&&v.includes('-')){const p=v.split('-');dd=parseInt(p[0]);mm=parseInt(p[1])-1;yy=parseInt(p[2])}else{const d=new Date(v);dd=d.getDate();mm=d.getMonth();yy=d.getFullYear()}if(isNaN(dd)||isNaN(mm))return String(v);return String(dd).padStart(2,'0')+'-'+ms[mm]+'-'+String(yy).slice(-2)}
 function parseDueDate(v){if(!v)return null;if(typeof v==='string'&&v.includes('T'))return new Date(v);if(typeof v==='string'&&v.includes('-')){const p=v.split('-');return new Date(parseInt(p[2]),parseInt(p[1])-1,parseInt(p[0]))}return new Date(v)}
 function isDuePast(dStr){if(!dStr)return false;const d=parseDueDate(dStr);return d&&d<new Date()}
-function hasReceipt(ca,m,y){const nca=normCA(ca);return S.receiptData.some(r=>{if(normCA(r.CANumber)!==nca)return false;const bd=String(r.BillDate||'');let rm=0,ry=0;if(bd.includes('T')){const d=new Date(bd);rm=d.getMonth()+1;ry=d.getFullYear()}else if(bd.includes('-')){const p=bd.split('-');rm=parseInt(p[1]);ry=parseInt(p[2])}return rm==m&&ry==y})}
+function hasReceipt(ca,m,y){const nca=normCA(ca);return S.receiptData.some(r=>{if(normCA(r.CANumber)!==nca)return false;const bd=String(r.BillDate||'');let rm=0,ry=0;if(bd.includes('T')){const d=new Date(bd);rm=d.getUTCMonth()+1;ry=d.getUTCFullYear()}else if(bd.includes('-')){const p=bd.split('-');if(p[0].length===4){rm=parseInt(p[1]);ry=parseInt(p[0])}else{rm=parseInt(p[1]);ry=parseInt(p[2])}}return rm==m&&ry==y})}
 function filt(){let l=S.houses;if(S.sf)l=l.filter(h=>h.Society===S.sf);const q=(S.search||'').toLowerCase();if(q)l=l.filter(h=>[h.Society,h.HouseNo,h.HouseName,h.OwnerName,h.CANumber].some(f=>(f||'').toString().toLowerCase().includes(q)));return l}
 function socs(){return[...new Set(S.houses.map(h=>h.Society).filter(Boolean))].sort()}
 function $v(id){return(document.getElementById(id)?.value||'').trim()}
@@ -200,7 +200,8 @@ function rpp(){
     </div>
     <div class="pp-s" style="text-align:center">
       ${isPaid
-        ?`<button class="mark-paid-btn done">✓ Paid — ${C.MF[S.mo-1]} ${S.yr}${ex.Amount?' · ₹'+parseFloat(ex.Amount).toLocaleString('en-IN'):''}</button>`
+        ?`<button class="mark-paid-btn done">✓ Paid — ${C.MF[S.mo-1]} ${S.yr}${ex.Amount?' · ₹'+parseFloat(ex.Amount).toLocaleString('en-IN'):''}</button>
+          <button class="btn btn-sm btn-danger" style="margin-top:8px" onclick="markNotPaid()">✕ Mark as Not Paid</button>`
         :`<button class="mark-paid-btn" onclick="markPaid()">✓ Mark as Paid — ${C.MF[S.mo-1]} ${S.yr}</button>`}
       <div style="font-size:11px;color:var(--text-muted);margin-top:8px">Amount & reference will be filled when you upload receipts</div>
     </div>
@@ -214,6 +215,15 @@ async function markPaid(){
   if(ex){d.Amount=ex.Amount||'';d.Reference=ex.Reference||'';d.ReceiptURL=ex.ReceiptURL||'';d._row=String(ex._row);await api('updatePayment',d);Object.assign(ex,d)}
   else{await api('addPayment',d);d._row=0;S.payments.push(d)}
   toast('✅ Marked Paid — '+h.HouseNo);render();rpp();
+}
+
+async function markNotPaid(){
+  const h=S.ph;if(!h)return;
+  const ex=gpf(h.CANumber,S.mo,S.yr);
+  if(!ex||!ex._row){toast('❌ No payment found');return}
+  const d={CANumber:String(h.CANumber),Month:String(S.mo),Year:String(S.yr),Amount:ex.Amount||'',Status:'Pending',PaymentDate:'',PaymentMode:'',Reference:'',ReceiptURL:''};
+  d._row=String(ex._row);await api('updatePayment',d);Object.assign(ex,d);
+  toast('✅ Marked Not Paid — '+h.HouseNo);render();rpp();
 }
 
 // ---- Receipt PDF parsing ----
@@ -311,7 +321,7 @@ async function saveAllReceipts(){
       if(ex&&ex._row&&ex._row>0){d._row=String(ex._row);await api('updatePayment',d)}
       else{await api('addPayment',d)}
       // 2. Save full receipt data to Receipts sheet
-      await api('addReceiptData',{CANumber:String(r.ca),BillNo:r.billNo,BillDate:r.billDate,DueDate:r.dueDate,ElectricityDuty:r.elecDuty,PublicLightingDuty:r.pubLight,SaleOfPower:r.saleOfPower,SubDiv:r.subDiv,Div:r.div,NotificationNumber:r.notifNum,Amount:r.amount,Name:r.name,OrderId:r.orderId,PgRefId:r.pgRef,Status:r.status,PaymentChannel:r.payChannel});
+      await api('addReceiptData',{CANumber:String(r.ca),BillNo:r.billNo,BillDate:r.billDate,DueDate:r.dueDate,ElectricityDuty:r.elecDuty,PublicLightingDuty:r.pubLight,SaleOfPower:r.saleOfPower,SubDiv:r.subDiv,Div:r.div,NotificationNumber:r.notifNum,Amount:r.amount,Name:r.name,OrderId:r.orderId,PgRefId:r.pgRef,Status:r.status,PaymentChannel:r.payChannel,FileName:r.fileName});
       saved++;r.saved=true;
     }catch(e){failed++;r.saveError=e.message}
     const prog=document.getElementById('save-progress');
