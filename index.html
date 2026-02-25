@@ -162,8 +162,10 @@ async function apiPost(a,body={}){
 async function load(){S.loading=true;render();try{const[h,p,r]=await Promise.all([api('getHouses'),api('getPayments'),api('getReceipts')]);S.houses=h.data||[];S.payments=p.data||[];S.receiptData=r.data||[]}catch(e){}S.loading=false;render()}
 
 function gpf(ca,m,y){return S.payments.find(p=>String(p.CANumber).replace(/^0+/,'')==String(ca).replace(/^0+/,'')&&p.Month==m&&p.Year==y)}
-function getNextDue(ca){const nca=normCA(ca);const recs=S.receiptData.filter(r=>normCA(r.CANumber)===nca);if(!recs.length)return null;let latest=recs[0];recs.forEach(r=>{if(r.NextDueDate>latest.NextDueDate)latest=r});return latest.NextDueDate||null}
-function isDuePast(dStr){if(!dStr)return false;const p=dStr.split('-');if(p.length!==3)return false;const d=new Date(parseInt(p[2]),parseInt(p[1])-1,parseInt(p[0]));return d<new Date()}
+function getNextDue(ca){const nca=normCA(ca);const recs=S.receiptData.filter(r=>normCA(r.CANumber)===nca);if(!recs.length)return{raw:null,fmt:'—'};let latest=recs[0];recs.forEach(r=>{if(String(r.NextDueDate)>String(latest.NextDueDate))latest=r});return{raw:latest.NextDueDate,fmt:latest.NextDueDate?fmtDue(latest.NextDueDate):'—'}}
+function fmtDue(v){if(!v)return'—';const ms=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];let d;if(typeof v==='string'&&v.includes('T')){d=new Date(v)}else if(typeof v==='string'&&v.includes('-')){const p=v.split('-');d=new Date(parseInt(p[2]),parseInt(p[1])-1,parseInt(p[0]))}else{d=new Date(v)}if(isNaN(d))return String(v);return String(d.getDate()).padStart(2,'0')+'-'+ms[d.getMonth()]+'-'+String(d.getFullYear()).slice(-2)}
+function parseDueDate(v){if(!v)return null;if(typeof v==='string'&&v.includes('T'))return new Date(v);if(typeof v==='string'&&v.includes('-')){const p=v.split('-');return new Date(parseInt(p[2]),parseInt(p[1])-1,parseInt(p[0]))}return new Date(v)}
+function isDuePast(dStr){if(!dStr)return false;const d=parseDueDate(dStr);return d&&d<new Date()}
 function filt(){let l=S.houses;if(S.sf)l=l.filter(h=>h.Society===S.sf);const q=(S.search||'').toLowerCase();if(q)l=l.filter(h=>[h.Society,h.HouseNo,h.HouseName,h.OwnerName,h.CANumber].some(f=>(f||'').toString().toLowerCase().includes(q)));return l}
 function socs(){return[...new Set(S.houses.map(h=>h.Society).filter(Boolean))].sort()}
 function $v(id){return(document.getElementById(id)?.value||'').trim()}
@@ -388,13 +390,13 @@ function rH(hs,pd,pn,cl,rcpt,cm,sc){
     </div>
     ${hs.length===0?`<div class="empty-state"><div class="icon">🏠</div><p>${S.search||S.sf?'No match':'No properties yet.'}</p></div>`:`
     <div class="table-wrap"><table><thead><tr><th>Property</th><th>Owner</th><th>CA Number</th><th>Status</th><th>Amount</th><th>Next Due</th><th>Actions</th></tr></thead><tbody>
-      ${hs.map(h=>{const p=gpf(h.CANumber,S.mo,S.yr);const ip=p&&p.Status==='Paid';const hasR=p&&p.ReceiptURL;const nd=getNextDue(h.CANumber);const overdue=isDuePast(nd)&&!ip;return`<tr>
+      ${hs.map(h=>{const p=gpf(h.CANumber,S.mo,S.yr);const ip=p&&p.Status==='Paid';const hasR=p&&p.ReceiptURL;const nd=getNextDue(h.CANumber);const overdue=isDuePast(nd.raw)&&!ip;return`<tr>
         <td><div style="font-weight:600">${h.HouseNo}</div><div style="font-size:11px;color:var(--text-dim)">${h.HouseName||''} · ${h.Society||''}</div></td>
         <td>${h.OwnerName}</td>
         <td><span class="ca-number" onclick="qc('${h.CANumber}','ca')">${h.CANumber} 📋</span></td>
         <td><span class="badge ${ip?'badge-paid':p?'badge-pending':'badge-na'}">${ip?'Paid':p?'Pending':'—'}</span>${hasR?' <span title="Receipt uploaded" style="color:var(--green)">🧾</span>':''}</td>
         <td style="font-family:var(--mono);font-size:12px">${p&&p.Amount?'₹'+parseFloat(p.Amount).toLocaleString('en-IN'):'—'}</td>
-        <td style="font-size:12px;${overdue?'color:var(--red);font-weight:600':nd?'color:var(--green)':'color:var(--text-muted)'}">${nd||'—'}</td>
+        <td style="font-size:12px;${overdue?'color:var(--red);font-weight:600':nd.raw?'color:var(--green)':'color:var(--text-muted)'}">${nd.fmt}</td>
         <td><div style="display:flex;gap:4px">
           <button class="btn btn-sm btn-primary" onclick='openPP(${JSON.stringify(h)})'>⚡ Pay</button>
           <button class="btn btn-sm btn-green" onclick='showPM(${JSON.stringify(h)},${S.mo},${S.yr})'>📝</button>
@@ -410,6 +412,7 @@ function rG(sc){
     <select class="filter-select" onchange="S.sf=this.value;render()"><option value="">All Societies</option>${sc.map(s=>`<option value="${s}"${S.sf===s?' selected':''}>${s}</option>`).join('')}</select></div>
     ${hs.length===0?'<div class="empty-state"><p>No properties</p></div>':`
     <div class="grid-container"><table class="month-grid"><thead><tr><th>Property</th>${C.M.map(m=>`<th>${m}</th>`).join('')}</tr></thead><tbody>
+      <tr style="background:var(--accent-light);font-weight:700"><td style="background:var(--accent-light)">TOTAL</td>${C.M.map((m,i)=>{const paid=hs.filter(h=>{const p=gpf(h.CANumber,i+1,y);return p&&p.Status==='Paid'});const total=paid.reduce((s,h)=>{const p=gpf(h.CANumber,i+1,y);return s+(parseFloat(p.Amount)||0)},0);return`<td style="background:var(--accent-light);font-family:var(--mono);font-size:11px;color:var(--accent-dim)">${total?'₹'+total.toLocaleString('en-IN'):'—'}<div style="font-size:9px;font-weight:500;color:var(--text-dim)">${paid.length}/${hs.length}</div></td>`}).join('')}</tr>
       ${hs.map(h=>`<tr><td><div style="font-weight:600;font-size:12px">${h.HouseNo}</div><div style="font-size:10px;color:var(--text-muted)">${h.HouseName||h.OwnerName}</div></td>
         ${C.M.map((m,i)=>{const p=gpf(h.CANumber,i+1,y);
           if(p&&p.Status==='Paid'){const hasR=p.ReceiptURL;return`<td class="cell-paid cell-receipt" title="₹${p.Amount}${hasR?' · Receipt ✓':''}">₹${parseFloat(p.Amount||0).toLocaleString('en-IN')}${hasR?'<span class="rc-icon">🧾</span>':''}</td>`}
@@ -432,8 +435,29 @@ function rU(){
     <div id="upload-results"></div>`;
 }
 
+// ---- Auth ----
+const AUTH={user:'kiwiadmin',pass:'kiwiadmin'};
+function isAuthed(){return sessionStorage.getItem('ks_auth')==='1'}
+function doLogin(){
+  const u=$v('login-user'),p=$v('login-pass');
+  if(u===AUTH.user&&p===AUTH.pass){sessionStorage.setItem('ks_auth','1');if(C.APPS_SCRIPT_URL)load();else render()}
+  else{toast('❌ Invalid credentials')}
+}
+function renderLogin(){
+  document.getElementById('app').innerHTML=`
+    <div style="display:flex;align-items:center;justify-content:center;min-height:80vh">
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:32px;width:100%;max-width:360px;box-shadow:var(--shadow)">
+        <div style="text-align:center;margin-bottom:24px"><div class="header-logo" style="margin:0 auto 12px;width:48px;height:48px;font-size:24px">⚡</div><h2 style="font-size:20px;font-weight:600">Kiwistays</h2><p style="font-size:13px;color:var(--text-dim)">Electricity Bill Payments</p></div>
+        <div class="form-group"><label>Username</label><input id="login-user" placeholder="Username" onkeydown="if(event.key==='Enter')doLogin()"></div>
+        <div class="form-group"><label>Password</label><input id="login-pass" type="password" placeholder="Password" onkeydown="if(event.key==='Enter')doLogin()"></div>
+        <button class="btn btn-primary" style="width:100%;justify-content:center;padding:11px;font-size:14px" onclick="doLogin()">Sign In</button>
+      </div>
+    </div>`;
+  setTimeout(()=>{const el=document.getElementById('login-user');if(el)el.focus()},100);
+}
+
 // Auto-load
-if(C.APPS_SCRIPT_URL) load(); else render();
+if(isAuthed()){if(C.APPS_SCRIPT_URL)load();else render()}else{renderLogin()}
 </script>
 </body>
 </html>
