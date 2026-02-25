@@ -151,8 +151,12 @@ async function api(a,p={}){
 async function apiPost(a,body={}){
   if(!C.APPS_SCRIPT_URL) return {success:true};
   body.action=a;
-  try{const r=await fetch(C.APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body),redirect:'follow'});const d=await r.json();if(d.error)throw new Error(d.error);return d}
-  catch(e){toast('❌ '+e.message);throw e}
+  try{
+    const r=await fetch(C.APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body),redirect:'follow'});
+    const txt=await r.text();
+    try{const d=JSON.parse(txt);if(d.error)throw new Error(d.error);return d}
+    catch(pe){if(txt.includes('<'))throw new Error('Script error — check Apps Script logs');throw pe}
+  }catch(e){toast('❌ '+e.message);throw e}
 }
 
 async function load(){S.loading=true;render();try{const[h,p]=await Promise.all([api('getHouses'),api('getPayments')]);S.houses=h.data||[];S.payments=p.data||[]}catch(e){}S.loading=false;render()}
@@ -267,7 +271,9 @@ function renderUploadTable(){
           <td class="ca-cell">${r.ca}</td><td style="font-family:var(--mono)">₹${parseFloat(r.amount||0).toLocaleString('en-IN')}</td><td>${r.billDate}</td><td style="font-family:var(--mono);font-size:10px">${r.orderId||r.pgRef||''}</td>
           <td><span class="badge ${r.status==='SUCCESS'?'badge-paid':'badge-pending'}">${r.status||'?'}</span></td></tr>`}).join('')}
     </tbody></table>
-    ${matched.length?`<button class="btn btn-primary" style="width:100%;justify-content:center;padding:12px;font-size:14px" onclick="saveAllReceipts()" ${S.uploadBusy?'disabled':''}>
+    ${matched.length?`<div class="prog-bar"><div class="prog-fill" id="save-progress" style="width:0%"></div></div>
+    <div id="save-counter" style="text-align:center;font-size:12px;color:var(--text-dim);margin-bottom:8px"></div>
+    <button class="btn btn-primary" style="width:100%;justify-content:center;padding:12px;font-size:14px" onclick="saveAllReceipts()" ${S.uploadBusy?'disabled':''}>
       ${S.uploadBusy?'<span class="spinner" style="width:14px;height:14px;margin-right:6px"></span> Uploading...':'🧾 Save '+matched.length+' Receipts → Google Sheet + Drive'}</button>`:''}
     `:''}`;
 }
@@ -276,17 +282,26 @@ async function saveAllReceipts(){
   const matched=S.receipts.filter(r=>r.matched&&r.status==='SUCCESS');
   if(!matched.length){toast('❌ No matched receipts');return}
   S.uploadBusy=true;renderUploadTable();
-  const items=matched.map(r=>({CANumber:r.ca,Month:String(r.month),Year:String(r.year),Amount:r.amount,Status:'Paid',PaymentDate:r.billDate.split('-').reverse().join('-'),PaymentMode:'Internet',Reference:r.orderId||r.pgRef||'',fileData:r.b64}));
-  try{
-    const res=await apiPost('bulkSaveReceipts',{items:JSON.stringify(items)});
-    toast(`✅ Done! ${res.updated||0} updated, ${res.added||0} added`);
-    // Update local payment data from results
-    if(res.results){res.results.forEach(r=>{
-      const ex=S.payments.find(p=>normCA(p.CANumber)===normCA(r.CANumber));
-      if(ex&&r.receiptUrl)ex.ReceiptURL=r.receiptUrl;
-    })}
-    await load();S.view='houses';render();
-  }catch(e){S.uploadBusy=false;renderUploadTable()}
+  let saved=0,failed=0;
+  for(let i=0;i<matched.length;i++){
+    const r=matched[i];
+    try{
+      const item={CANumber:r.ca,Month:String(r.month),Year:String(r.year),Amount:r.amount,Status:'Paid',PaymentDate:r.billDate.split('-').reverse().join('-'),PaymentMode:'Internet',Reference:r.orderId||r.pgRef||'',fileData:r.b64};
+      const res=await apiPost('bulkSaveReceipts',{items:JSON.stringify([item])});
+      if(res.results&&res.results[0]&&res.results[0].receiptUrl){
+        const ex=S.payments.find(p=>normCA(p.CANumber)===normCA(r.ca));
+        if(ex)ex.ReceiptURL=res.results[0].receiptUrl;
+      }
+      saved++;r.saved=true;
+    }catch(e){failed++;r.saveError=e.message}
+    const prog=document.getElementById('save-progress');
+    if(prog)prog.style.width=((i+1)/matched.length*100)+'%';
+    const ctr=document.getElementById('save-counter');
+    if(ctr)ctr.textContent=`${i+1}/${matched.length} — ${saved} saved${failed?' · '+failed+' failed':''}`;
+  }
+  toast(`✅ Done! ${saved} saved${failed?', '+failed+' failed':''}`);
+  S.uploadBusy=false;
+  await load();S.view='houses';render();
 }
 
 // ---- Add property ----
