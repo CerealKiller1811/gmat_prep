@@ -166,6 +166,7 @@ function getNextDue(ca){const nca=normCA(ca);const recs=S.receiptData.filter(r=>
 function fmtDue(v){if(!v)return'—';const ms=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];let dd,mm,yy;if(typeof v==='string'&&v.includes('T')){const d=new Date(v);dd=d.getDate();mm=d.getMonth();yy=d.getFullYear()}else if(typeof v==='string'&&v.includes('-')){const p=v.split('-');dd=parseInt(p[0]);mm=parseInt(p[1])-1;yy=parseInt(p[2])}else{const d=new Date(v);dd=d.getDate();mm=d.getMonth();yy=d.getFullYear()}if(isNaN(dd)||isNaN(mm))return String(v);return String(dd).padStart(2,'0')+'-'+ms[mm]+'-'+String(yy).slice(-2)}
 function parseDueDate(v){if(!v)return null;if(typeof v==='string'&&v.includes('T'))return new Date(v);if(typeof v==='string'&&v.includes('-')){const p=v.split('-');return new Date(parseInt(p[2]),parseInt(p[1])-1,parseInt(p[0]))}return new Date(v)}
 function isDuePast(dStr){if(!dStr)return false;const d=parseDueDate(dStr);return d&&d<new Date()}
+function hasReceipt(ca,m,y){const nca=normCA(ca);return S.receiptData.some(r=>{if(normCA(r.CANumber)!==nca)return false;const bd=String(r.BillDate||'');let rm=0,ry=0;if(bd.includes('T')){const d=new Date(bd);rm=d.getMonth()+1;ry=d.getFullYear()}else if(bd.includes('-')){const p=bd.split('-');rm=parseInt(p[1]);ry=parseInt(p[2])}return rm==m&&ry==y})}
 function filt(){let l=S.houses;if(S.sf)l=l.filter(h=>h.Society===S.sf);const q=(S.search||'').toLowerCase();if(q)l=l.filter(h=>[h.Society,h.HouseNo,h.HouseName,h.OwnerName,h.CANumber].some(f=>(f||'').toString().toLowerCase().includes(q)));return l}
 function socs(){return[...new Set(S.houses.map(h=>h.Society).filter(Boolean))].sort()}
 function $v(id){return(document.getElementById(id)?.value||'').trim()}
@@ -298,15 +299,17 @@ async function saveAllReceipts(){
   const matched=S.receipts.filter(r=>r.matched&&r.status==='SUCCESS'&&!r.saved);
   if(!matched.length){toast('❌ No new receipts to save');return}
   S.uploadBusy=true;renderUploadTable();
+  // Reload fresh data first to get accurate _row values
+  try{const[p]=await Promise.all([api('getPayments')]);S.payments=p.data||[]}catch(e){}
   let saved=0,failed=0;
   for(let i=0;i<matched.length;i++){
     const r=matched[i];
     try{
       // 1. Save/update payment in Payments sheet
-      const ex=gpf(r.ca,r.month,r.year);
+      const ex=S.payments.find(p=>normCA(p.CANumber)===normCA(r.ca)&&String(p.Month)==String(r.month)&&String(p.Year)==String(r.year));
       const d={CANumber:String(r.ca),Month:String(r.month),Year:String(r.year),Amount:r.amount,Status:'Paid',PaymentDate:r.billDate.split('-').reverse().join('-'),PaymentMode:'Internet',Reference:r.orderId||r.pgRef||'',ReceiptURL:''};
-      if(ex&&ex._row){d._row=String(ex._row);await api('updatePayment',d);Object.assign(ex,d)}
-      else{await api('addPayment',d);d._row=0;S.payments.push(d)}
+      if(ex&&ex._row&&ex._row>0){d._row=String(ex._row);await api('updatePayment',d)}
+      else{await api('addPayment',d)}
       // 2. Save full receipt data to Receipts sheet
       await api('addReceiptData',{CANumber:String(r.ca),BillNo:r.billNo,BillDate:r.billDate,DueDate:r.dueDate,ElectricityDuty:r.elecDuty,PublicLightingDuty:r.pubLight,SaleOfPower:r.saleOfPower,SubDiv:r.subDiv,Div:r.div,NotificationNumber:r.notifNum,Amount:r.amount,Name:r.name,OrderId:r.orderId,PgRefId:r.pgRef,Status:r.status,PaymentChannel:r.payChannel});
       saved++;r.saved=true;
@@ -390,7 +393,7 @@ function rH(hs,pd,pn,cl,rcpt,cm,sc){
     </div>
     ${hs.length===0?`<div class="empty-state"><div class="icon">🏠</div><p>${S.search||S.sf?'No match':'No properties yet.'}</p></div>`:`
     <div class="table-wrap"><table><thead><tr><th>Property</th><th>Owner</th><th>CA Number</th><th>Status</th><th>Amount</th><th>Next Due</th><th>Actions</th></tr></thead><tbody>
-      ${hs.map(h=>{const p=gpf(h.CANumber,S.mo,S.yr);const ip=p&&p.Status==='Paid';const hasR=p&&p.ReceiptURL;const nd=getNextDue(h.CANumber);const overdue=isDuePast(nd.raw)&&!ip;return`<tr>
+      ${hs.map(h=>{const p=gpf(h.CANumber,S.mo,S.yr);const ip=p&&p.Status==='Paid';const hasR=(p&&p.ReceiptURL)||hasReceipt(h.CANumber,S.mo,S.yr);const nd=getNextDue(h.CANumber);const overdue=isDuePast(nd.raw)&&!ip;return`<tr>
         <td><div style="font-weight:600">${h.HouseNo}</div><div style="font-size:11px;color:var(--text-dim)">${h.HouseName||''} · ${h.Society||''}</div></td>
         <td>${h.OwnerName}</td>
         <td><span class="ca-number" onclick="qc('${h.CANumber}','ca')">${h.CANumber} 📋</span></td>
@@ -415,7 +418,7 @@ function rG(sc){
       <tr style="background:var(--accent-light);font-weight:700"><td style="background:var(--accent-light)">TOTAL</td>${C.M.map((m,i)=>{const paid=hs.filter(h=>{const p=gpf(h.CANumber,i+1,y);return p&&p.Status==='Paid'});const total=paid.reduce((s,h)=>{const p=gpf(h.CANumber,i+1,y);return s+(parseFloat(p.Amount)||0)},0);return`<td style="background:var(--accent-light);font-family:var(--mono);font-size:11px;color:var(--accent-dim)">${total?'₹'+total.toLocaleString('en-IN'):'—'}<div style="font-size:9px;font-weight:500;color:var(--text-dim)">${paid.length}/${hs.length}</div></td>`}).join('')}</tr>
       ${hs.map(h=>`<tr><td><div style="font-weight:600;font-size:12px">${h.HouseNo}</div><div style="font-size:10px;color:var(--text-muted)">${h.HouseName||h.OwnerName}</div></td>
         ${C.M.map((m,i)=>{const p=gpf(h.CANumber,i+1,y);
-          if(p&&p.Status==='Paid'){const hasR=p.ReceiptURL;return`<td class="cell-paid cell-receipt" title="₹${p.Amount}${hasR?' · Receipt ✓':''}">₹${parseFloat(p.Amount||0).toLocaleString('en-IN')}${hasR?'<span class="rc-icon">🧾</span>':''}</td>`}
+          if(p&&p.Status==='Paid'){const hasR=hasReceipt(h.CANumber,i+1,y)||p.ReceiptURL;return`<td class="cell-paid cell-receipt" title="₹${p.Amount}${hasR?' · Receipt ✓':''}">₹${parseFloat(p.Amount||0).toLocaleString('en-IN')}${hasR?'<span class="rc-icon">🧾</span>':''}</td>`}
           if(p&&p.Status==='Pending')return`<td class="cell-pending" onclick='showPM(${JSON.stringify(h)},${i+1},${y})'>⏳</td>`;
           const ps=y<new Date().getFullYear()||(y===new Date().getFullYear()&&i+1<=new Date().getMonth()+1);
           return`<td class="${ps?'cell-pending':'cell-empty'}" onclick='showPM(${JSON.stringify(h)},${i+1},${y})' style="cursor:pointer">${ps?'·':''}</td>`}).join('')}
