@@ -286,12 +286,10 @@ async function saveAllReceipts(){
   for(let i=0;i<matched.length;i++){
     const r=matched[i];
     try{
-      const item={CANumber:r.ca,Month:String(r.month),Year:String(r.year),Amount:r.amount,Status:'Paid',PaymentDate:r.billDate.split('-').reverse().join('-'),PaymentMode:'Internet',Reference:r.orderId||r.pgRef||'',fileData:r.b64};
-      const res=await apiPost('bulkSaveReceipts',{items:JSON.stringify([item])});
-      if(res.results&&res.results[0]&&res.results[0].receiptUrl){
-        const ex=S.payments.find(p=>normCA(p.CANumber)===normCA(r.ca));
-        if(ex)ex.ReceiptURL=res.results[0].receiptUrl;
-      }
+      const ex=gpf(r.ca,r.month,r.year);
+      const d={CANumber:String(r.ca),Month:String(r.month),Year:String(r.year),Amount:r.amount,Status:'Paid',PaymentDate:r.billDate.split('-').reverse().join('-'),PaymentMode:'Internet',Reference:r.orderId||r.pgRef||'',ReceiptURL:''};
+      if(ex){d._row=String(ex._row);await api('updatePayment',d);Object.assign(ex,d)}
+      else{await api('addPayment',d);d._row=0;S.payments.push(d)}
       saved++;r.saved=true;
     }catch(e){failed++;r.saveError=e.message}
     const prog=document.getElementById('save-progress');
