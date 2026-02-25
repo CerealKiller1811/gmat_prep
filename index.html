@@ -212,10 +212,11 @@ async function parsePDF(file){
   return new Promise(async(res)=>{
     try{
       const buf=await file.arrayBuffer();
-      const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+      const uint8=new Uint8Array(buf);
+      const bufCopy=uint8.slice().buffer;
+      const pdf=await pdfjsLib.getDocument({data:bufCopy}).promise;
       let text='';
       for(let i=1;i<=pdf.numPages;i++){const pg=await pdf.getPage(i);const tc=await pg.getTextContent();text+=tc.items.map(x=>x.str).join(' ')+'\n'}
-      // Extract fields
       const ca=(text.match(/Contract\s*Account\s*No\s*[:\s]*(\d+)/i)||[])[1]||'';
       const amt=(text.match(/Amount\s*[:\s]*([\d,.]+)/i)||[])[1]||'';
       const billDate=(text.match(/Bill\s*Date\s*[:\s]*(\d{2}-\d{2}-\d{4})/i)||[])[1]||'';
@@ -223,11 +224,9 @@ async function parsePDF(file){
       const pgRef=(text.match(/Pg\s*Ref\s*Id\s*[:\s]*(\S+)/i)||[])[1]||'';
       const status=(text.match(/Status\s*[:\s]*(SUCCESS|FAILED|PENDING)/i)||[])[1]||'';
       const name=(text.match(/Name\s*[:\s]*(.+?)(?=Bill\s*Category)/i)||[])[1]||'';
-      // Parse month/year from bill date (DD-MM-YYYY)
       let month='',year='';
       if(billDate){const p=billDate.split('-');month=parseInt(p[1]);year=parseInt(p[2])}
-      // Convert to base64 for upload
-      const b64=btoa(new Uint8Array(buf).reduce((d,b)=>d+String.fromCharCode(b),''));
+      const b64=btoa(uint8.reduce((d,b)=>d+String.fromCharCode(b),''));
       const nca=normCA(ca);
       const house=S.houses.find(h=>normCA(h.CANumber)===nca);
       res({ca:nca,amount:amt.replace(/,/g,''),billDate,month,year,orderId,pgRef,status:status.toUpperCase(),name:name.trim(),fileName:file.name,b64,matched:!!house,house:house||null});
