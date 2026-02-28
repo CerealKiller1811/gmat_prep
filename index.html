@@ -291,12 +291,13 @@ function renderUploadTable(){
       <div class="stat-card" style="flex:1;min-width:100px"><div class="stat-label">Matched</div><div class="stat-value green">${matched.length}</div></div>
       <div class="stat-card" style="flex:1;min-width:100px"><div class="stat-label">Unmatched</div><div class="stat-value red">${unmatched.length}</div></div>
     </div>
-    ${S.receipts.length?`<table class="receipt-table"><thead><tr><th>Property</th><th>CA</th><th>Amount</th><th>Bill Date</th><th>Next Due</th><th>Order ID</th><th>Status</th></tr></thead><tbody>
-      ${S.receipts.map(r=>{
-        if(r.error)return`<tr class="nomatch"><td colspan="7">❌ ${r.fileName}: ${r.error}</td></tr>`;
+    ${S.receipts.length?`<table class="receipt-table"><thead><tr><th>Property</th><th>CA</th><th>Amount</th><th>Bill Date</th><th>Next Due</th><th>Order ID</th><th>Status</th><th></th></tr></thead><tbody>
+      ${S.receipts.map((r,idx)=>{
+        if(r.error)return`<tr class="nomatch"><td colspan="8">❌ ${r.fileName}: ${r.error} <button class="btn btn-sm btn-ghost btn-danger" onclick="removeReceipt(${idx})">✕</button></td></tr>`;
         return`<tr class="${r.matched?'match':'nomatch'}"><td>${r.house?`<b>${r.house.HouseNo}</b><br><span style="font-size:10px;color:var(--text-dim)">${r.house.HouseName||''}</span>`:`<span style="color:var(--red)">Unknown</span>`}</td>
           <td class="ca-cell">${r.ca}</td><td style="font-family:var(--mono)">₹${parseFloat(r.amount||0).toLocaleString('en-IN')}</td><td>${r.billDate}</td><td style="font-weight:600;color:var(--accent-dim)">${r.nextDue||'—'}</td><td style="font-family:var(--mono);font-size:10px">${r.orderId||r.pgRef||''}</td>
-          <td><span class="badge ${r.status==='SUCCESS'?'badge-paid':'badge-pending'}">${r.status||'?'}</span>${r.saved?'<span style="color:var(--green);margin-left:4px">✓</span>':''}</td></tr>`}).join('')}
+          <td><span class="badge ${r.status==='SUCCESS'?'badge-paid':'badge-pending'}">${r.status||'?'}</span>${r.saved?'<span style="color:var(--green);margin-left:4px">✓</span>':''}</td>
+          <td><button class="btn btn-sm btn-ghost btn-danger" onclick="removeReceipt(${idx})" title="Remove">✕</button></td></tr>`}).join('')}
     </tbody></table>
     ${matched.length?`<div class="prog-bar"><div class="prog-fill" id="save-progress" style="width:0%"></div></div>
     <div id="save-counter" style="text-align:center;font-size:12px;color:var(--text-dim);margin-bottom:8px"></div>
@@ -304,6 +305,8 @@ function renderUploadTable(){
       ${S.uploadBusy?'<span class="spinner" style="width:14px;height:14px;margin-right:6px"></span> Uploading...':'🧾 Save '+matched.length+' Receipts → Google Sheet + Drive'}</button>`:''}
     `:''}`;
 }
+
+function removeReceipt(idx){S.receipts.splice(idx,1);renderUploadTable();toast('✅ Removed')}
 
 async function saveAllReceipts(){
   const matched=S.receipts.filter(r=>r.matched&&r.status==='SUCCESS'&&!r.saved);
